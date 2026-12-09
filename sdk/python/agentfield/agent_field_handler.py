@@ -5,6 +5,7 @@ import threading
 from datetime import datetime
 
 import requests
+from agentfield.node_link import is_link_url
 from agentfield.types import AgentStatus, HeartbeatData
 from agentfield.logger import (
     log_heartbeat,
@@ -88,7 +89,7 @@ class AgentFieldHandler:
                 log_debug(
                     f"Preserving container-specific callback URL: {self.agent.base_url}"
                 )
-            elif parsed.port != port:
+            elif parsed.port != port and not is_link_url(self.agent.base_url):
                 # Update the port in the existing URL
                 self.agent.base_url = f"{parsed.scheme}://{parsed.hostname}:{port}"
                 log_debug(
@@ -154,6 +155,7 @@ class AgentFieldHandler:
                         f"Registered node '{self.agent.node_id}' with AgentField server"
                     )
                 self.agent.agentfield_connected = True
+                self._start_node_link()
 
                 # Attempt DID registration after successful AgentField registration
                 if self.agent.did_manager:
@@ -261,6 +263,12 @@ class AgentFieldHandler:
         while not self.agent._heartbeat_stop_event.wait(interval):
             self.send_heartbeat()
         log_heartbeat("Heartbeat worker stopped")
+
+    def _start_node_link(self) -> None:
+        """Open the outbound node link once the node is registered."""
+        link = getattr(self.agent, "_link", None)
+        if link is not None:
+            link.start()
 
     def start_heartbeat(self, interval: int = 30):
         """Start the heartbeat background thread"""
@@ -432,7 +440,7 @@ class AgentFieldHandler:
             import urllib.parse
 
             parsed = urllib.parse.urlparse(self.agent.base_url)
-            if parsed.port != port:
+            if parsed.port != port and not is_link_url(self.agent.base_url):
                 self.agent.base_url = f"{parsed.scheme}://{parsed.hostname}:{port}"
                 log_debug(
                     f"Fast lifecycle - Updated port in existing callback URL: {self.agent.base_url}"
@@ -496,6 +504,7 @@ class AgentFieldHandler:
                         f"Fast registration successful - Status: {AgentStatus.STARTING.value}"
                     )
                 self.agent.agentfield_connected = True
+                self._start_node_link()
 
                 # Attempt DID registration after successful AgentField registration
                 if self.agent.did_manager:

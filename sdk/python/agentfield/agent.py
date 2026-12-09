@@ -37,6 +37,9 @@ from agentfield.agent_workflow import AgentWorkflow
 from agentfield.client import AgentFieldClient, ApprovalResult
 from agentfield._relay import RELAY_FLUSH_TIMEOUT, RelayEntry, RelayRegistry
 from agentfield.live import LiveRun, SteerBoxes, install_steer_route
+from agentfield.node_link import NodeLink, NoLinkError, link_only, link_only_url
+from agentfield._relay import RelayRefused, encode_entries
+from agentfield.exceptions import AgentFieldClientError
 from agentfield.execution_context import (
     ExecutionContext,
     get_current_context,
@@ -890,6 +893,11 @@ class Agent(FastAPI):
             self.base_url = _resolve_callback_url(self.callback_url, 8000)
             if self.dev_mode:
                 log_debug(f"Early callback URL resolution: {self.base_url}")
+        # A link-only node has no inbound port: it registers the link host and
+        # the control plane reaches it down the link it opens (node_link.py).
+        if link_only():
+            self.base_url = link_only_url(node_id)
+            self.callback_candidates = [self.base_url]
 
         # Initialize async configuration
         self.async_config = async_config or AsyncConfig.from_environment()
@@ -920,6 +928,8 @@ class Agent(FastAPI):
         self._relays = RelayRegistry(self._deliver_relay)
         # Open steer mailboxes, one per steerable live run.
         self._steer = SteerBoxes()
+        # The outbound node link, opened after registration.
+        self._link = NodeLink(self)
 
         # Manage background notifications in order
         self._notification_dispatcher = _NotificationDispatcher(dev_mode=self.dev_mode)
@@ -2013,7 +2023,7 @@ class Agent(FastAPI):
                 or discovery_section.get("preferred")
             )
 
-        if resolved and resolved != self.base_url:
+        if resolved and resolved != self.base_url and not link_only():
             log_debug(f"Applying resolved callback URL from AgentField: {resolved}")
             self.base_url = resolved
 
@@ -2861,7 +2871,28 @@ class Agent(FastAPI):
         self._steer.queue(execution_id, text, receipt=self._relays.relay_for)
 
     async def _deliver_relay(self, execution_id: str, entries: List[RelayEntry]) -> int:
-        """Carry one relay batch to the control plane (HTTP for now)."""
+        """Carry one relay batch to the control plane.
+
+        The link first: an ``entries`` frame on the link this node holds, the
+        entries' own seqs in its body. With no link up, or no answer on it,
+        the same entries go by ``POST /api/v1/executions/{id}/relay``.
+        """
+        link = getattr(self, "_link", None)
+        if link is not None and link.up:
+            body = encode_entries(entries).decode("utf-8")
+            try:
+                ok = await link.ask("entries", execution_id, raw_body=body)
+            except NoLinkError:
+                pass
+            else:
+                code = ok.get("code")
+                if code == 200:
+                    return int(ok.get("through") or 0)
+                if code == 400:
+                    raise RelayRefused(str(ok.get("error") or "400"))
+                raise AgentFieldClientError(
+                    f"the control plane answered {code}: {ok.get('error') or ''}"
+                )
         return await self.client.post_execution_relay(execution_id, entries)
 
     async def _execute_async_with_callback(
@@ -5061,6 +5092,9 @@ class Agent(FastAPI):
         This method should be called during agent shutdown to properly
         clean up async execution resources.
         """
+        link = getattr(self, "_link", None)
+        if link is not None:
+            await link.stop()
         if self._async_execution_manager is not None:
             try:
                 await self._async_execution_manager.stop()
@@ -5262,6 +5296,7 @@ class Agent(FastAPI):
         question: Optional[str] = None,
         body: Optional[str] = None,
         options: Optional[List[str]] = None,
+        poll_interval: float = 5.0,
     ) -> ApprovalResult:
         """Pause the current execution for external approval.
 
@@ -5283,6 +5318,9 @@ class Agent(FastAPI):
             question: The one-line question a person is asked.
             body: The full markdown a person reads to judge (a plan).
             options: Answer labels; default approve, request_changes, reject.
+            poll_interval: How often (seconds) to also read approval-status, so
+                the pause resumes even when the control plane's callback never
+                reaches this node (a NAT, a link-only node). ``<= 0`` turns it off.
 
         With no ``approval_request_id`` the control plane mints one, so a run
         with no external approval service can still pause; any door (WorkAF,
@@ -5370,6 +5408,13 @@ class Agent(FastAPI):
         pause_clock = self._pause_clocks.get(execution_id)
         if pause_clock is not None:
             pause_clock.start_pause()
+        poller = (
+            asyncio.create_task(
+                self._poll_approval(execution_id, approval_request_id, poll_interval)
+            )
+            if poll_interval > 0
+            else None
+        )
         try:
             result = await asyncio.wait_for(future, timeout=effective_timeout)
         except asyncio.TimeoutError:
@@ -5383,10 +5428,39 @@ class Agent(FastAPI):
             await self._pause_manager.resolve(approval_request_id, expired_result)
             return expired_result
         finally:
+            if poller is not None:
+                poller.cancel()
             if pause_clock is not None:
                 pause_clock.end_pause()
 
         return result
+
+    async def _poll_approval(
+        self, execution_id: str, approval_request_id: str, interval: float
+    ) -> None:
+        """Resolve a pause from approval-status once it is answered."""
+        while True:
+            await asyncio.sleep(interval)
+            try:
+                status = await self.client.get_approval_status(execution_id)
+            except Exception:
+                continue
+            same_round = (
+                not status.approval_request_id
+                or status.approval_request_id == approval_request_id
+            )
+            if status.status != "pending" and same_round:
+                await self._pause_manager.resolve(
+                    approval_request_id,
+                    ApprovalResult(
+                        decision=status.status,
+                        feedback=status.feedback or "",
+                        execution_id=execution_id,
+                        approval_request_id=approval_request_id,
+                        raw_response=status.response,
+                    ),
+                )
+                return
 
     async def wait_for_resume(
         self,

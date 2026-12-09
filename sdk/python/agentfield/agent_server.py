@@ -11,6 +11,7 @@ import uvicorn
 from agentfield.agent_utils import AgentUtils
 from agentfield.async_config import _env_flag_default_off
 from agentfield.logger import log_debug, log_error, log_info, log_success, log_warn
+from agentfield.node_link import is_link_url, link_only
 from agentfield.utils import get_free_port
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, StreamingResponse
@@ -832,6 +833,12 @@ class AgentServer:
 
         log_info(f"Starting agent node '{self.agent.node_id}' on port {port}")
 
+        # A link-only node has no inbound port: it listens on loopback only and
+        # the control plane reaches it down the link it opens.
+        if link_only() and host != "127.0.0.1":
+            log_info("AGENTFIELD_NODE_LINK_ONLY=1: listening on 127.0.0.1 only")
+            host = "127.0.0.1"
+
         # Set base_url for registration - preserve explicit callback URL if set
         if not self.agent.base_url:
             # Check AGENT_CALLBACK_URL environment variable before defaulting to localhost
@@ -860,7 +867,7 @@ class AgentServer:
         else:
             # Update port in existing base_url if needed
             parsed = urllib.parse.urlparse(self.agent.base_url)
-            if parsed.port != port:
+            if parsed.port != port and not is_link_url(self.agent.base_url):
                 # Update the port in the existing URL, but preserve the hostname
                 self.agent.base_url = f"{parsed.scheme}://{parsed.hostname}:{port}"
                 if self.agent.dev_mode:
