@@ -35,7 +35,7 @@ def write_cli(path: Path, *, legacy: bool = False, managed: bool = False) -> str
     path.write_text(f"#!{sys.executable}\nprint({json.dumps(payload)!r})\n")
     path.chmod(0o755)
     if managed:
-        (path.parent / ".codeaf.version").write_text("v0.8.2\n")
+        (path.parent / ".codeaf.version").write_text("v0.8.4\n")
     return str(path)
 
 
@@ -285,7 +285,7 @@ async def test_doctor_uses_execution_lookup_order_without_downloading(
 
     async def version(command):
         commands.append(command)
-        return "codeaf v0.8.2 built fixture"
+        return "codeaf v0.8.4 built fixture"
 
     [report] = await harness_doctor(["codeaf"], env=environment, version_probe=version)
     expected = None if level in {"missing", "bad-override"} else str(paths[index])
@@ -327,7 +327,7 @@ def test_http_proxy_redirects_still_verify_embedded_hash(
     release.mode = "redirect"
     monkeypatch.setenv(key, release.url)
     monkeypatch.setenv(
-        "AGENTFIELD_CODEAF_BASE_URL", "http://codeaf-origin.invalid/v0.8.2"
+        "AGENTFIELD_CODEAF_BASE_URL", "http://codeaf-origin.invalid/v0.8.4"
     )
     if corrupt:
         release.body = b"untrusted binary"
@@ -337,7 +337,7 @@ def test_http_proxy_redirects_still_verify_embedded_hash(
     else:
         assert install.install_codeaf() == str(install.managed_paths()[0])
     assert release.requests == [
-        "http://codeaf-origin.invalid/v0.8.2/codeaf-linux-amd64",
+        "http://codeaf-origin.invalid/v0.8.4/codeaf-linux-amd64",
         "http://redirect-codeaf.invalid/payload",
     ]
 
@@ -346,7 +346,7 @@ def test_http_proxy_redirects_still_verify_embedded_hash(
 def test_https_download_uses_configured_connect_proxy(release, monkeypatch, key):
     monkeypatch.setenv(key, release.url)
     monkeypatch.setenv(
-        "AGENTFIELD_CODEAF_BASE_URL", "https://codeaf-origin.invalid/v0.8.2"
+        "AGENTFIELD_CODEAF_BASE_URL", "https://codeaf-origin.invalid/v0.8.4"
     )
     with pytest.raises(urllib.error.URLError, match="502"):
         install.install_codeaf()
@@ -362,7 +362,7 @@ def test_no_proxy_change_is_honored_after_an_earlier_download(
     monkeypatch.setenv("AGENTFIELD_HOME", str(tmp_path / "next-home"))
     monkeypatch.setenv("HTTP_PROXY", release.url)
     monkeypatch.setenv(
-        "AGENTFIELD_CODEAF_BASE_URL", "http://codeaf-origin.invalid/v0.8.2"
+        "AGENTFIELD_CODEAF_BASE_URL", "http://codeaf-origin.invalid/v0.8.4"
     )
     release.mode = "503"
     with pytest.raises(urllib.error.HTTPError, match="503"):

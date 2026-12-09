@@ -4068,23 +4068,34 @@ class Agent(FastAPI):
         Returns:
             HarnessResult with .result (text), .parsed (validated schema), .text property.
         """
-        result = await self.harness_runner.run(
-            prompt,
-            schema=schema,
-            provider=provider,
-            model=model,
-            variant=variant,
-            max_turns=max_turns,
-            max_budget_usd=max_budget_usd,
-            tools=tools,
-            permission_mode=permission_mode,
-            system_prompt=system_prompt,
-            env=env,
-            cwd=cwd,
-            project_dir=project_dir,
-            schema_mode=schema_mode,
-            **kwargs,
-        )
+        # A watched execution hands its live channel to the provider; one that
+        # streams (codeaf) begins and ends a live run per attempt. The relay is
+        # flushed once, when the whole call returns, as retries and fallbacks
+        # may run several attempts.
+        live = kwargs.pop("live", None) or self.live_run()
+        if live is not None:
+            kwargs["live"] = live
+        try:
+            result = await self.harness_runner.run(
+                prompt,
+                schema=schema,
+                provider=provider,
+                model=model,
+                variant=variant,
+                max_turns=max_turns,
+                max_budget_usd=max_budget_usd,
+                tools=tools,
+                permission_mode=permission_mode,
+                system_prompt=system_prompt,
+                env=env,
+                cwd=cwd,
+                project_dir=project_dir,
+                schema_mode=schema_mode,
+                **kwargs,
+            )
+        finally:
+            if live is not None:
+                await live.flush()
         # Record harness usage into the current execution's cost tracker so the
         # per-reasoner usage rollup includes coding-agent runs alongside plain
         # LLM calls. The runner call above executes within the reasoner's async

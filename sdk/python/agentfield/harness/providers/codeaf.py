@@ -10,12 +10,19 @@ import shutil
 import time
 from pathlib import Path
 from http.client import HTTPException
-from typing import TYPE_CHECKING, ClassVar
+from typing import TYPE_CHECKING, ClassVar, cast
 from urllib.parse import urlsplit
 
 from agentfield.exceptions import HarnessProviderNotConfigured
 from agentfield.harness._availability import provider_unavailable
 from agentfield.harness._cli import resolve_model_and_variant, run_cli, strip_ansi
+from agentfield.harness.providers._codeaf_live import (
+    CodeafLiveRun,
+    LiveChannel,
+    chat_command,
+    rejected_live_flags,
+    supports_live_chat,
+)
 from agentfield.harness._codeaf_install import (
     agentfield_home,
     default_state_directory,
@@ -418,16 +425,57 @@ class CodeafProvider:
             input_text = _task_input(prompt, options.get("system_prompt"))
         env = await asyncio.to_thread(_child_environment, options, variant)
         started = time.monotonic()
-        try:
-            stdout, stderr, returncode = await run_cli(
-                cmd,
+
+        async def run(
+            argv: list[str], cwd: str | None, stdin: str | None
+        ) -> tuple[str, str, int]:
+            return await run_cli(
+                argv,
                 env=env,
                 unset_env=("CODEAF_MODELS", "AFORGE_MODELS"),
-                cwd=None,
+                cwd=cwd,
                 timeout=max(0, deadline - time.monotonic()),
                 idle_seconds=0,
-                input_text=input_text,
+                input_text=stdin,
             )
+
+        # A watched run (the agent passes its live channel) is a `chat --once`
+        # session streamed through --events and steered through --steer, when
+        # this codeaf knows those flags. `do` runs are never watched.
+        live = options.get("live")
+        live_run: CodeafLiveRun | None = None
+        live_cmd: list[str] = []
+        if (
+            command == "exec"
+            and live is not None
+            and await supports_live_chat(binary, env)
+        ):
+            try:
+                live_run, flags = CodeafLiveRun.start(cast(LiveChannel, live))
+                live_cmd = chat_command(
+                    binary,
+                    model,
+                    prompt,
+                    options.get("system_prompt"),
+                    deadline,
+                    flags,
+                )
+            except OSError as exc:
+                logger.warning("CodeAF live transcript unavailable: %s", exc)
+        try:
+            if live_run is not None:
+                try:
+                    stdout, stderr, returncode = await run(live_cmd, root, None)
+                finally:
+                    await live_run.finish()
+                if rejected_live_flags(stdout, stderr, returncode):
+                    logger.warning(
+                        "CodeAF at %s refused the watched-run flags; running unwatched with `exec`",
+                        binary,
+                    )
+                    stdout, stderr, returncode = await run(cmd, None, input_text)
+            else:
+                stdout, stderr, returncode = await run(cmd, None, input_text)
         except FileNotFoundError as exc:
             raise provider_unavailable("codeaf", binary) from exc
         except TimeoutError as exc:

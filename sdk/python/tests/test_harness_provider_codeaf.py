@@ -526,10 +526,10 @@ async def test_managed_availability_and_doctor_version(tmp_path, monkeypatch):
     # allows VERSION_PROBE_TIMEOUT_SECONDS, and a Python child started under pytest-cov
     # (COV_CORE_* in its environment) can take longer than that to start on a slow runner.
     binary.write_text(
-        "#!/bin/sh\necho 'codeaf v0.8.2 built 2026-10-23 11:39 · go1.26.5 linux/amd64'\n"
+        "#!/bin/sh\necho 'codeaf v0.8.4 built 2026-10-23 11:39 · go1.26.5 linux/amd64'\n"
     )
     binary.chmod(0o755)
-    (home / ".codeaf.version").write_text("v0.8.2\n")
+    (home / ".codeaf.version").write_text("v0.8.4\n")
     monkeypatch.setattr("shutil.which", lambda _: None)
     assert ensure_cli_available("codeaf", "codeaf") == str(binary)
     [report] = await harness_doctor(
@@ -537,7 +537,7 @@ async def test_managed_availability_and_doctor_version(tmp_path, monkeypatch):
         env={"AGENTFIELD_HOME": str(home.parent), "OPENROUTER_API_KEY": "test"},
     )
     assert report.binary == str(binary)
-    assert report.version == "v0.8.2"
+    assert report.version == "v0.8.4"
     assert report.usable
     assert report.auth == "configured"
     assert report.install_command == "af codeaf ensure"
@@ -770,7 +770,7 @@ async def test_F5_alias_doctor_read_only(monkeypatch, tmp_path, location):
     if location == "managed":
         target = tmp_path / "af-home/bin/codeaf"
         target.parent.mkdir(parents=True)
-        (target.parent / ".codeaf.version").write_text("v0.8.2\n")
+        (target.parent / ".codeaf.version").write_text("v0.8.4\n")
     else:
         target = pathdir / ("aforge" if location == "legacy" else "codeaf")
     if location != "missing":
@@ -781,12 +781,12 @@ async def test_F5_alias_doctor_read_only(monkeypatch, tmp_path, location):
     install = Mock(side_effect=AssertionError("doctor must not download"))
     monkeypatch.setattr(codeaf, "install_codeaf", install)
     probe = AsyncMock(
-        return_value="aforge v0.1.0" if location == "legacy" else "codeaf v0.8.2"
+        return_value="aforge v0.1.0" if location == "legacy" else "codeaf v0.8.4"
     )
     report = (await harness_doctor(["aforge"], version_probe=probe))[0]
     assert report.usable == (location not in {"missing", "pin"})
     if location in {"managed", "path"}:
-        assert report.version == "codeaf v0.8.2"
+        assert report.version == "codeaf v0.8.4"
         assert probe.call_args.args[0] == [str(target), "version"]
     if not report.usable:
         assert report.install_command == "af aforge ensure"
@@ -811,7 +811,7 @@ async def test_R4_alias_doctor_authoritative_codeaf_override(
         target.chmod(0o755)
     install = Mock(side_effect=AssertionError("doctor must not download"))
     monkeypatch.setattr(codeaf, "install_codeaf", install)
-    version = "aforge v0.1.0" if contract == "R4b" else "codeaf v0.8.2"
+    version = "aforge v0.1.0" if contract == "R4b" else "codeaf v0.8.4"
     probe = AsyncMock(return_value=version)
     report = (await harness_doctor(["aforge"], version_probe=probe))[0]
     assert report.usable == (contract != "R4a")

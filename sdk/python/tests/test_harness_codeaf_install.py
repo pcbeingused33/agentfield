@@ -50,7 +50,7 @@ def local_release(monkeypatch, tmp_path, caplog):
     monkeypatch.setenv("HOME", str(tmp_path / "user-home"))
     monkeypatch.setenv("OPENROUTER_API_KEY", "test-codeaf-key")
     monkeypatch.setenv(
-        "AGENTFIELD_CODEAF_BASE_URL", f"http://127.0.0.1:{server.server_port}/v0.8.2/"
+        "AGENTFIELD_CODEAF_BASE_URL", f"http://127.0.0.1:{server.server_port}/v0.8.4/"
     )
     monkeypatch.setattr("tempfile.gettempdir", lambda: str(tmp_path / "temp"))
     monkeypatch.setattr(install.platform, "system", lambda: "Linux")
@@ -110,9 +110,9 @@ def test_download_asset_hash_marker_and_atomic_order(
 
     monkeypatch.setattr(install.os, "replace", checked_replace)
     assert install.install_codeaf() == str(target)
-    assert requests == [f"/v0.8.2/{asset}"]
+    assert requests == [f"/v0.8.4/{asset}"]
     assert target.read_bytes() == data
-    assert (target.parent / ".codeaf.version").read_text() == "v0.8.2\n"
+    assert (target.parent / ".codeaf.version").read_text() == "v0.8.4\n"
     assert install.is_installed(target)
     assert install.install_codeaf() == str(target)
     assert len(requests) == len(observed) == 1
@@ -211,8 +211,8 @@ async def test_concurrent_first_calls_download_once(local_release, caplog):
         *(CodeafProvider().execute("p", {}) for _ in range(16))
     )
     assert all(result.result == "downloaded" for result in results)
-    assert requests == ["/v0.8.2/codeaf-linux-amd64"]
-    assert caplog.text.count("downloading CodeAF v0.8.2 (~70 MB) to") == 1
+    assert requests == ["/v0.8.4/codeaf-linux-amd64"]
+    assert caplog.text.count("downloading CodeAF v0.8.4 (~70 MB) to") == 1
 
 
 def test_managed_lookup_requires_executable_and_matching_marker(local_release):
@@ -223,7 +223,7 @@ def test_managed_lookup_requires_executable_and_matching_marker(local_release):
         path.chmod(0o755)
         (path.parent / ".codeaf.version").write_text("v0.1.0")
     assert install.find_managed_binary() is None
-    (home.parent / ".codeaf.version").write_text("v0.8.2\n")
+    (home.parent / ".codeaf.version").write_text("v0.8.4\n")
     home.chmod(0o644)
     assert not install.is_installed(home)
     home.chmod(0o755)
@@ -253,7 +253,7 @@ def test_windows_existing_binary_replace_failure(local_release, monkeypatch, mat
         target.write_bytes(b"existing")
         target.chmod(0o755)
         if matching:
-            (target.parent / ".codeaf.version").write_text("v0.8.2\n")
+            (target.parent / ".codeaf.version").write_text("v0.8.4\n")
         raise PermissionError("binary in use")
 
     monkeypatch.setattr(install.os, "replace", in_use)

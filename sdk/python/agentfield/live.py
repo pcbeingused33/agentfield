@@ -155,6 +155,10 @@ class LiveRun:
         if flush:
             await self._relay.flush(RELAY_FLUSH_TIMEOUT)
 
+    async def flush(self, timeout: float = RELAY_FLUSH_TIMEOUT) -> bool:
+        """Wait (bounded) until everything relayed so far is delivered."""
+        return await self._relay.flush(timeout)
+
     @asynccontextmanager
     async def open_steer(self, harness: str = "custom") -> AsyncIterator["LiveRun"]:
         """Run a block as a steerable live run: ``begin`` on entry, ``end`` on exit."""
