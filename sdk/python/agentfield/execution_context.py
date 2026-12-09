@@ -24,6 +24,8 @@ _PARENT_VC_HEADER = "X-Parent-VC-ID"
 _REPLAY_SOURCE_RUN_HEADER = "X-AgentField-Replay-Source-Run-ID"
 _REPLAY_BEFORE_EXECUTION_HEADER = "X-AgentField-Replay-Before-Execution-ID"
 _REPLAY_MODE_HEADER = "X-AgentField-Replay-Mode"
+# Set to "1" by the control plane when the execution's run has an owner watching it.
+_RUN_WATCHED_HEADER = "X-AgentField-Run-Watched"
 
 
 @dataclass
@@ -53,6 +55,8 @@ class ExecutionContext:
     parent_workflow_id: Optional[str] = None
     root_workflow_id: Optional[str] = None
     registered: bool = False
+    # X-AgentField-Run-Watched: 1 — the run's owner watches this execution live.
+    run_watched: bool = False
 
     def __post_init__(self) -> None:
         if not self.started_at:
@@ -229,6 +233,7 @@ class ExecutionContext:
         replay_source_run_id = _read(_REPLAY_SOURCE_RUN_HEADER)
         replay_before_execution_id = _read(_REPLAY_BEFORE_EXECUTION_HEADER)
         replay_mode = _read(_REPLAY_MODE_HEADER)
+        run_watched = (_read(_RUN_WATCHED_HEADER) or "").strip() == "1"
         parent_workflow_id = _read("X-Parent-Workflow-ID")
         root_workflow_id = _read("X-Root-Workflow-ID")
 
@@ -254,6 +259,7 @@ class ExecutionContext:
             parent_workflow_id=parent_workflow_id,
             root_workflow_id=root_workflow_id,
             registered=True,
+            run_watched=run_watched,
         )
 
     @classmethod

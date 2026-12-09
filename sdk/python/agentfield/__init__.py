@@ -76,6 +76,7 @@ from .exceptions import (
     HarnessProviderNotConfigured,
 )
 from .client import ApprovalRequestResponse, ApprovalResult, ApprovalStatusResponse
+from .live import LiveRun, NotSteerableError, SteerBusyError
 from .triggers import EventTrigger, ScheduleTrigger, TriggerContext
 from .session_transport import (
     SessionTransportCapability,
@@ -106,6 +107,9 @@ __all__ = [
     "AIConfig",
     "HarnessConfig",
     "HarnessResult",
+    "LiveRun",
+    "NotSteerableError",
+    "SteerBusyError",
     "HarnessProviderUnavailable",
     "HarnessProviderNotConfigured",
     "PromptTemplates",

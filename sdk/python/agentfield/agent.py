@@ -36,6 +36,7 @@ from agentfield.agent_server import AgentServer
 from agentfield.agent_workflow import AgentWorkflow
 from agentfield.client import AgentFieldClient, ApprovalResult
 from agentfield._relay import RELAY_FLUSH_TIMEOUT, RelayEntry, RelayRegistry
+from agentfield.live import LiveRun, SteerBoxes, install_steer_route
 from agentfield.execution_context import (
     ExecutionContext,
     get_current_context,
@@ -917,6 +918,8 @@ class Agent(FastAPI):
         # Live run relays, one per watched execution that sent entries.
         # Flushed and released when the execution's reasoner returns.
         self._relays = RelayRegistry(self._deliver_relay)
+        # Open steer mailboxes, one per steerable live run.
+        self._steer = SteerBoxes()
 
         # Manage background notifications in order
         self._notification_dispatcher = _NotificationDispatcher(dev_mode=self.dev_mode)
@@ -945,6 +948,7 @@ class Agent(FastAPI):
         # always available for the control-plane callback.
         from .cancel import install_cancel_route
         install_cancel_route(self)
+        install_steer_route(self)
 
         # Initialize async execution manager (will be lazily created when needed)
         self._async_execution_manager: Optional[AsyncExecutionManager] = None
@@ -2809,6 +2813,10 @@ class Agent(FastAPI):
             # The live transcript reaches the control plane before the result
             # does. A cancelled execution does not wait: its relay keeps
             # sending in the background.
+            steer = getattr(self, "_steer", None)
+            if steer is not None:
+                # A live run that never called end() takes no more notes.
+                steer.close(execution_context.execution_id)
             relays = getattr(self, "_relays", None)
             if relays is not None:
                 await relays.close(
@@ -2818,6 +2826,39 @@ class Agent(FastAPI):
             reset_execution_context(context_token)
             self._current_execution_context = None
             self._clear_current()
+
+    def live_run(self) -> Optional[LiveRun]:
+        """The live watch and steer channel of the current execution.
+
+        Returns ``None`` outside a watched execution (one the control plane
+        delivered with ``X-AgentField-Run-Watched: 1``), so a reasoner can
+        relay its progress only when someone is watching::
+
+            live = app.live_run()
+            if live is not None:
+                async with live.open_steer(harness="my-loop"):
+                    live.emit({"type": "text", "text": "planning"})
+                    for note in live.take_notes():
+                        ...
+        """
+        ctx = get_current_context()
+        execution_id = (ctx.execution_id or "").strip() if ctx else ""
+        if not execution_id or not ctx or not ctx.run_watched:
+            return None
+        return LiveRun(self, execution_id, self._relays.relay_for(execution_id))
+
+    def steer(self, execution_id: str, text: str) -> None:
+        """Hand a person's note to a running execution that accepts notes.
+
+        Never waits for the execution to read a note. Raises
+        ``NotSteerableError`` without an open mailbox and ``SteerBusyError``
+        when it is full.
+        """
+        self._steer.queue(execution_id, text, receipt=None)
+
+    def _steer_from_control_plane(self, execution_id: str, text: str) -> None:
+        """Accept a note from the control plane and relay its receipt."""
+        self._steer.queue(execution_id, text, receipt=self._relays.relay_for)
 
     async def _deliver_relay(self, execution_id: str, entries: List[RelayEntry]) -> int:
         """Carry one relay batch to the control plane (HTTP for now)."""
